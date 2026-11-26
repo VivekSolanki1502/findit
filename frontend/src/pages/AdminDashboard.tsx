@@ -7,11 +7,22 @@ export default function AdminDashboard() {
   const { supabase, user } = useSupabase();
   const [pendingClaims, setPendingClaims] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [permissionError, setPermissionError] = useState<string | null>(null);
   const navigate = useNavigate();
 
   useEffect(() => {
     if (!user) return;
     const fetchClaims = async () => {
+      const { data: profile, error: profileError } = await supabase
+        .from('profiles')
+        .select('role')
+        .eq('profile_id', user.id)
+        .single();
+      if (profileError || !profile || !['admin', 'superadmin'].includes(profile.role)) {
+        setPermissionError('This area requires admin permissions.');
+        setLoading(false);
+        return;
+      }
       const { data, error } = await supabase
         .from('item_claims')
         .select('claim_id, state, match_id, claimer_profile_id')
@@ -24,23 +35,23 @@ export default function AdminDashboard() {
 
   const handleApprove = async (claimId: string) => {
     const { error } = await supabase.functions.invoke('approve_claim', {
-      body: JSON.stringify({ claim_id: claimId }),
+      body: { claim_id: claimId, action: 'approve' },
     });
     if (error) alert('Error approving claim: ' + error.message);
     else window.location.reload();
   };
 
   const handleReject = async (claimId: string) => {
-    const { error } = await supabase
-      .from('item_claims')
-      .update({ state: 'rejected' })
-      .eq('claim_id', claimId);
+    const { error } = await supabase.functions.invoke('approve_claim', {
+      body: { claim_id: claimId, action: 'reject', reason: 'Ownership could not be verified by an admin' },
+    });
     if (error) alert('Error rejecting claim: ' + error.message);
     else window.location.reload();
   };
 
   if (loading) return <p className="p-8">Loading admin data…</p>;
   if (!user) return <p className="p-8">Please <a href="/login" className="text-accent">log in</a> as admin.</p>;
+  if (permissionError) return <p className="p-8" role="alert">{permissionError}</p>;
 
   return (
     <div className="p-6 bg-secondary min-h-screen text-primary">

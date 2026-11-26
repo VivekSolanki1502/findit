@@ -1,57 +1,41 @@
-// Approve a claimed ownership and award credits
-// This Edge Function runs with service_role privileges.
-import { createClient } from '@supabase/supabase-js';
+// Approve or reject a claim using the caller's JWT.
+// All state, credit, return, notification, and audit changes happen atomically in SQL.
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-const supabase = createClient(
-  process.env.SUPABASE_URL ?? '',
-  process.env.SUPABASE_SERVICE_ROLE_KEY ?? ''
-);
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
-export async function handler(req: Request): Promise<Response> {
-  if (req.method !== 'POST') {
-    return new Response('Only POST allowed', { status: 405 });
+Deno.serve(async (req) => {
+  if (req.method !== 'POST') return json({ error: 'Only POST allowed' }, 405);
+
+  const authorization = req.headers.get('Authorization');
+  if (!authorization?.startsWith('Bearer ')) return json({ error: 'Authentication required' }, 401);
+
+  let payload: { claim_id?: string; action?: 'approve' | 'reject'; reason?: string };
+  try {
+    payload = await req.json();
+  } catch {
+    return json({ error: 'Invalid JSON body' }, 400);
   }
-  const { claim_id } = await req.json();
-  if (!claim_id) return new Response('Missing claim_id', { status: 400 });
+  if (!payload.claim_id) return json({ error: 'Missing claim_id' }, 400);
 
-  // 1️⃣ Fetch the claim + associated match
-  const { data: claim, error: claimErr } = await supabase
-    .from('item_claims')
-    .select('claim_id, match_id, claimer_profile_id, state')
-    .eq('claim_id', claim_id)
-    .single();
-  if (claimErr || !claim) {
-    return new Response(`Claim not found: ${claimErr?.message}`, { status: 404 });
+  const supabase = createClient(
+    Deno.env.get('SUPABASE_URL') ?? '',
+    Deno.env.get('SUPABASE_ANON_KEY') ?? '',
+    { global: { headers: { Authorization: authorization } } },
+  );
+
+  const { data: auth, error: authError } = await supabase.auth.getUser();
+  if (authError || !auth.user) return json({ error: 'Invalid authenticated identity' }, 401);
+
+  const action = payload.action ?? 'approve';
+  const { data, error } = action === 'reject'
+    ? await supabase.rpc('reject_claim', { p_claim_id: payload.claim_id, p_reason: payload.reason ?? 'Rejected by admin' })
+    : await supabase.rpc('approve_claim', { p_claim_id: payload.claim_id });
+
+  if (error) {
+    const status = error.message.includes('admin permission') ? 403 : 400;
+    return json({ error: error.message }, status);
   }
-  if (claim.state !== 'requested') {
-    return new Response('Claim not in a requestable state', { status: 400 });
-  }
-
-  // 2️⃣ Update claim to verified
-  const { error: updErr } = await supabase
-    .from('item_claims')
-    .update({ state: 'verified' })
-    .eq('claim_id', claim_id);
-  if (updErr) return new Response(`Failed to update claim: ${updErr.message}`, { status: 500 });
-
-  // 3️⃣ Insert credit transaction for the claimer (use reward rule or fallback)
-  const { data: rule, error: ruleErr } = await supabase
-    .from('reward_rules')
-    .select('points')
-    .eq('action', 'REWARD_HELP_VERIFY')
-    .single();
-  const points = ruleErr || !rule ? 10 : rule.points;
-  const { error: creditErr } = await supabase.from('credit_transactions').insert({
-    profile_id: claim.claimer_profile_id,
-    amount: points,
-    type: 'reward',
-    reference_id: claim_id,
-    status: 'approved', // admin-approved instantly for demo
-  });
-  if (creditErr) return new Response(`Credit insert error: ${creditErr.message}`, { status: 500 });
-
-  return new Response(JSON.stringify({ message: 'Claim approved and credits awarded', points }), {
-    status: 200,
-    headers: { 'Content-Type': 'application/json' },
-  });
-}
+  return json({ data });
+});

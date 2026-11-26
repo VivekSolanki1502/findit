@@ -67,7 +67,7 @@ export default function Dashboard() {
     <main className="dashboard-page">
       <header className="dashboard-header">
         <Link to="/" className="brand"><span className="brand-mark"><Search size={19} strokeWidth={2.8} /></span><span>findit<span className="brand-period">.</span></span></Link>
-        <nav className="dashboard-nav"><Link className="dashboard-nav-active" to="/dashboard">Overview</Link><Link to="/report/lost">Report an item</Link><a href="#your-impact">Your impact</a></nav>
+        <nav className="dashboard-nav"><Link className="dashboard-nav-active" to="/dashboard">Overview</Link><Link to="/feed">Browse campus</Link><Link to="/report/lost">Report an item</Link><a href="#your-impact">Your impact</a></nav>
         <div className="dashboard-user"><span className="user-avatar">{firstName.charAt(0).toUpperCase()}</span><span className="user-name">{firstName}{isDemoMode && <small className="demo-user-label">DEMO</small>}</span><button className="icon-button" aria-label="Sign out" onClick={handleSignOut}><LogOut size={17} /></button></div>
       </header>
 

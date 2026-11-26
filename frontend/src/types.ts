@@ -24,3 +24,11 @@ export interface MatchResult {
   score: number;
   explanation: string;
 }
+
+export interface Badge {
+  badge_id: string;
+  code: string;
+  name: string;
+  description: string;
+  icon_url?: string;
+}

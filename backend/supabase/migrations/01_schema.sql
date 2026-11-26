@@ -6,16 +6,48 @@ create extension if not exists "uuid-ossp";
 create extension if not exists "pgcrypto";
 
 -- Enum for user roles
-create type role_type as enum ('student', 'admin', 'superadmin');
+DO $$ BEGIN
+  CREATE TYPE role_type AS ENUM ('student', 'admin', 'superadmin');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 
 -- Profiles (one‑to‑one with supabase.auth.users)
 create table if not exists profiles (
-    profile_id uuid primary key default uuid_generate_v4(),
+    profile_id uuid primary key,
     user_id uuid not null unique,
     display_name text not null,
     role role_type not null default 'student',
     created_at timestamptz not null default now()
 );
+
+alter table profiles alter column profile_id set default auth.uid();
+alter table profiles add column if not exists credits integer not null default 0;
+
+create or replace function public.handle_new_user()
+returns trigger
+language plpgsql
+security definer set search_path = public
+as $$
+begin
+  insert into public.profiles(profile_id, user_id, display_name)
+  values (
+    coalesce(new.id, gen_random_uuid()),
+    new.id,
+    coalesce(new.raw_user_meta_data->>'full_name', split_part(new.email, '@', 1), 'Campus student')
+  )
+  on conflict (profile_id) do update set user_id = excluded.user_id;
+  return new;
+end;
+$$;
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+insert into public.profiles(profile_id, user_id, display_name)
+select u.id, u.id, coalesce(u.raw_user_meta_data->>'full_name', split_part(u.email, '@', 1), 'Campus student')
+from auth.users u
+on conflict(profile_id) do update set user_id=excluded.user_id;
 
 -- Lost items reports
 create table if not exists lost_items (
@@ -64,6 +96,9 @@ create table if not exists item_claims (
     match_id uuid references matches(match_id) on delete cascade,
     claimer_profile_id uuid references profiles(profile_id) on delete cascade,
     state text not null default 'requested',
+    admin_profile_id uuid references profiles(profile_id),
+    resolved_at timestamptz,
+    rejection_reason text,
     requested_at timestamptz not null default now()
 );
 
@@ -139,3 +174,289 @@ create table if not exists audit_logs (
 create index if not exists idx_lost_category_colour_location on lost_items(category, colour, location);
 create index if not exists idx_found_category_colour_location on found_items(category, colour, location);
 create index if not exists idx_matches_score on matches(score desc);
+
+alter table lost_items alter column profile_id set default auth.uid();
+alter table found_items alter column profile_id set default auth.uid();
+alter table lost_items add column if not exists photo_urls text[] not null default '{}';
+alter table found_items add column if not exists photo_urls text[] not null default '{}';
+
+do $$ begin
+  alter table matches add constraint matches_unique_pair unique (lost_id, found_id);
+exception when duplicate_object then null;
+end $$;
+
+do $$ begin
+  alter table item_claims add constraint item_claims_match_unique unique (match_id);
+exception when duplicate_object then null;
+end $$;
+
+do $$ begin
+  alter table credit_transactions add constraint credit_transactions_unique_reference
+    unique (profile_id, reference_id, type);
+exception when duplicate_object then null;
+end $$;
+
+create or replace function public.is_admin()
+returns boolean
+language sql stable security definer set search_path = public
+as $$ select exists (
+  select 1 from public.profiles
+  where profile_id = auth.uid() and role in ('admin','superadmin')
+) $$;
+
+alter table profiles enable row level security;
+alter table lost_items enable row level security;
+alter table found_items enable row level security;
+alter table matches enable row level security;
+alter table item_claims enable row level security;
+alter table item_returns enable row level security;
+alter table credit_transactions enable row level security;
+alter table reward_rules enable row level security;
+alter table badges enable row level security;
+alter table user_badges enable row level security;
+alter table notifications enable row level security;
+alter table audit_logs enable row level security;
+
+drop policy if exists profiles_own_select on profiles;
+create policy profiles_own_select on profiles for select using (profile_id = auth.uid() or public.is_admin());
+drop policy if exists profiles_own_insert on profiles;
+create policy profiles_own_insert on profiles for insert with check (profile_id = auth.uid());
+drop policy if exists profiles_own_update on profiles;
+create policy profiles_own_update on profiles for update using (profile_id = auth.uid()) with check (profile_id = auth.uid());
+
+drop policy if exists lost_select on lost_items;
+create policy lost_select on lost_items for select using (auth.role() = 'authenticated');
+drop policy if exists lost_insert on lost_items;
+create policy lost_insert on lost_items for insert with check (profile_id = auth.uid());
+drop policy if exists lost_update on lost_items;
+create policy lost_update on lost_items for update using (public.is_admin()) with check (public.is_admin());
+drop policy if exists lost_delete on lost_items;
+create policy lost_delete on lost_items for delete using (profile_id = auth.uid() or public.is_admin());
+
+drop policy if exists found_select on found_items;
+create policy found_select on found_items for select using (auth.role() = 'authenticated');
+drop policy if exists found_insert on found_items;
+create policy found_insert on found_items for insert with check (profile_id = auth.uid());
+drop policy if exists found_update on found_items;
+create policy found_update on found_items for update using (public.is_admin()) with check (public.is_admin());
+drop policy if exists found_delete on found_items;
+create policy found_delete on found_items for delete using (profile_id = auth.uid() or public.is_admin());
+
+drop policy if exists matches_select on matches;
+create policy matches_select on matches for select using (auth.role() = 'authenticated');
+
+drop policy if exists claims_select on item_claims;
+create policy claims_select on item_claims for select using (
+  claimer_profile_id = auth.uid() or public.is_admin()
+);
+drop policy if exists claims_insert on item_claims;
+create policy claims_insert on item_claims for insert with check (claimer_profile_id = auth.uid());
+drop policy if exists claims_update_admin on item_claims;
+create policy claims_update_admin on item_claims for update using (public.is_admin()) with check (public.is_admin());
+
+drop policy if exists returns_select on item_returns;
+create policy returns_select on item_returns for select using (public.is_admin() or exists (
+  select 1 from item_claims c where c.claim_id = item_returns.claim_id and c.claimer_profile_id = auth.uid()
+));
+
+drop policy if exists credits_select on credit_transactions;
+create policy credits_select on credit_transactions for select using (profile_id = auth.uid() or public.is_admin());
+
+drop policy if exists reward_rules_select on reward_rules;
+create policy reward_rules_select on reward_rules for select using (auth.role() = 'authenticated');
+
+drop policy if exists badges_select on badges;
+create policy badges_select on badges for select using (auth.role() = 'authenticated');
+drop policy if exists user_badges_select on user_badges;
+create policy user_badges_select on user_badges for select using (profile_id = auth.uid() or public.is_admin());
+
+drop policy if exists notifications_select on notifications;
+create policy notifications_select on notifications for select using (profile_id = auth.uid());
+drop policy if exists notifications_update on notifications;
+create policy notifications_update on notifications for update using (profile_id = auth.uid()) with check (profile_id = auth.uid());
+
+drop policy if exists audit_admin on audit_logs;
+create policy audit_admin on audit_logs for select using (public.is_admin());
+
+insert into storage.buckets (id, name, public)
+values ('item-photos','item-photos',true)
+on conflict (id) do update set public = excluded.public;
+
+drop policy if exists item_photos_public_read on storage.objects;
+create policy item_photos_public_read on storage.objects for select using (bucket_id = 'item-photos');
+drop policy if exists item_photos_authenticated_upload on storage.objects;
+create policy item_photos_authenticated_upload on storage.objects for insert
+  to authenticated
+  with check (bucket_id = 'item-photos' and (storage.foldername(name))[1] = auth.uid()::text);
+drop policy if exists item_photos_owner_delete on storage.objects;
+create policy item_photos_owner_delete on storage.objects for delete
+  to authenticated
+  using (bucket_id = 'item-photos' and (storage.foldername(name))[1] = auth.uid()::text);
+
+create or replace function public.approve_claim(p_claim_id uuid)
+returns jsonb
+language plpgsql
+security definer set search_path = public
+as $$
+declare
+  v_claim item_claims%rowtype;
+  v_match matches%rowtype;
+  v_lost lost_items%rowtype;
+  v_found found_items%rowtype;
+  v_points integer;
+  v_return_id uuid;
+begin
+  if not public.is_admin() then
+    raise exception 'admin permission required';
+  end if;
+
+  select * into v_claim from item_claims where claim_id = p_claim_id for update;
+  if not found then raise exception 'claim not found'; end if;
+  if v_claim.state <> 'requested' then raise exception 'claim is not pending'; end if;
+
+  select * into v_match from matches where match_id = v_claim.match_id;
+  if not found then raise exception 'match not found'; end if;
+  select * into v_lost from lost_items where lost_id = v_match.lost_id;
+  select * into v_found from found_items where found_id = v_match.found_id;
+
+  update item_claims
+    set state = 'verified', resolved_at = now(), admin_profile_id = auth.uid()
+    where claim_id = p_claim_id;
+
+  insert into item_returns(claim_id, admin_profile_id, notes)
+  values (p_claim_id, auth.uid(), 'Ownership approved after admin verification')
+  returning return_id into v_return_id;
+
+  select points into v_points from reward_rules where action = 'REWARD_HELP_VERIFY';
+  v_points := coalesce(v_points, 10);
+  insert into credit_transactions(profile_id, amount, type, reference_id, status)
+  values (v_claim.claimer_profile_id, v_points, 'reward', p_claim_id::text, 'approved')
+  on conflict(profile_id, reference_id, type) do update set status = 'approved';
+
+  update profiles set credits = credits + v_points where profile_id = v_claim.claimer_profile_id;
+  update lost_items set status = 'returned' where lost_id = v_lost.lost_id;
+  update found_items set status = 'returned' where found_id = v_found.found_id;
+
+  insert into notifications(profile_id, type, payload)
+  values (v_claim.claimer_profile_id, 'claim_approved',
+          jsonb_build_object('claim_id', p_claim_id, 'points', v_points));
+
+  insert into audit_logs(actor_profile_id, action, entity, entity_id, details)
+  values (auth.uid(), 'approve_claim', 'item_claim', p_claim_id,
+          jsonb_build_object('match_id', v_claim.match_id, 'points', v_points));
+
+  return jsonb_build_object('claim_id', p_claim_id, 'return_id', v_return_id, 'points', v_points);
+end;
+$$;
+
+create or replace function public.reject_claim(p_claim_id uuid, p_reason text default 'Rejected by admin')
+returns jsonb
+language plpgsql
+security definer set search_path = public
+as $$
+declare v_claim item_claims%rowtype;
+begin
+  if not public.is_admin() then raise exception 'admin permission required'; end if;
+  select * into v_claim from item_claims where claim_id = p_claim_id for update;
+  if not found then raise exception 'claim not found'; end if;
+  if v_claim.state <> 'requested' then raise exception 'claim is not pending'; end if;
+  update item_claims set state = 'rejected', resolved_at = now(), admin_profile_id = auth.uid(), rejection_reason = p_reason
+    where claim_id = p_claim_id;
+  insert into notifications(profile_id, type, payload)
+    values (v_claim.claimer_profile_id, 'claim_rejected', jsonb_build_object('claim_id', p_claim_id, 'reason', p_reason));
+  insert into audit_logs(actor_profile_id, action, entity, entity_id, details)
+    values (auth.uid(), 'reject_claim', 'item_claim', p_claim_id, jsonb_build_object('reason', p_reason));
+  return jsonb_build_object('claim_id', p_claim_id, 'state', 'rejected');
+end;
+$$;
+
+insert into reward_rules(action, points, description) values
+  ('REWARD_RETURN_REGULAR',20,'Verified return of a regular item'),
+  ('REWARD_RETURN_ID',30,'Verified return of an ID or document'),
+  ('REWARD_HELP_VERIFY',10,'Helping verify and complete a verified return'),
+  ('REWARD_FOUND_REPORT',5,'Submitting a useful found-item report')
+on conflict(action) do update set points=excluded.points, description=excluded.description;
+
+insert into badges(code, name, description) values
+  ('GOOD_SAMARITAN','Good Samaritan','Awarded after reaching 20 verified contribution credits'),
+  ('HELPING_HAND','Helping Hand','Awarded after reaching 50 verified contribution credits'),
+  ('CAMPUS_HERO','Campus Hero','Awarded after reaching 100 verified contribution credits')
+on conflict(code) do update set name=excluded.name, description=excluded.description;
+
+create or replace function public.generate_matches(p_lost_id uuid default null, p_found_id uuid default null)
+returns integer
+language plpgsql
+security definer set search_path = public
+as $$
+declare
+  v_lost lost_items%rowtype;
+  v_found found_items%rowtype;
+  v_score integer;
+  v_explanation text;
+  v_created integer := 0;
+begin
+  if p_lost_id is not null then
+    select * into v_lost from lost_items where lost_id = p_lost_id;
+  end if;
+  for v_found in
+    select * from found_items
+    where (p_found_id is null or found_id = p_found_id)
+      and (p_lost_id is null or lost_id is not null)
+  loop
+    if p_lost_id is not null then
+      v_score := 0;
+      if lower(v_lost.name) = lower(v_found.name) then v_score := v_score + 30;
+      elsif lower(v_lost.name) like '%' || lower(v_found.name) || '%' or lower(v_found.name) like '%' || lower(v_lost.name) || '%' then v_score := v_score + 21;
+      end if;
+      if lower(v_lost.category) = lower(v_found.category) then v_score := v_score + 20; end if;
+      if lower(v_lost.colour) = lower(v_found.colour) then v_score := v_score + 20; end if;
+      if lower(v_lost.location) = lower(v_found.location) then v_score := v_score + 20; end if;
+      if abs(extract(epoch from (v_lost.date_lost - v_found.date_found))/86400) <= 3 then v_score := v_score + 10;
+      elsif abs(extract(epoch from (v_lost.date_lost - v_found.date_found))/86400) <= 7 then v_score := v_score + 5;
+      end if;
+      v_explanation := format('Name:%s; Category:%s; Colour:%s; Location:%s',
+        case when lower(v_lost.name)=lower(v_found.name) then 'Exact' else 'Suggestion' end,
+        case when lower(v_lost.category)=lower(v_found.category) then 'Match' else 'Mismatch' end,
+        case when lower(v_lost.colour)=lower(v_found.colour) then 'Match' else 'Mismatch' end,
+        case when lower(v_lost.location)=lower(v_found.location) then 'Match' else 'Mismatch' end);
+      if v_score >= 50 then
+        insert into matches(lost_id, found_id, score, explanation)
+        values(v_lost.lost_id, v_found.found_id, v_score, v_explanation)
+        on conflict(lost_id, found_id) do update set score=excluded.score, explanation=excluded.explanation;
+        v_created := v_created + 1;
+        insert into notifications(profile_id, type, payload)
+        values(v_lost.profile_id, 'possible_match',
+          jsonb_build_object('lost_id',v_lost.lost_id,'found_id',v_found.found_id,'score',v_score))
+        on conflict do nothing;
+      end if;
+    end if;
+  end loop;
+  if p_lost_id is null and p_found_id is not null then
+    select * into v_found from found_items where found_id = p_found_id;
+    for v_lost in select * from lost_items loop
+      v_score := 0;
+      if lower(v_lost.name) = lower(v_found.name) then v_score := v_score + 30;
+      elsif lower(v_lost.name) like '%' || lower(v_found.name) || '%' or lower(v_found.name) like '%' || lower(v_lost.name) || '%' then v_score := v_score + 21;
+      end if;
+      if lower(v_lost.category) = lower(v_found.category) then v_score := v_score + 20; end if;
+      if lower(v_lost.colour) = lower(v_found.colour) then v_score := v_score + 20; end if;
+      if lower(v_lost.location) = lower(v_found.location) then v_score := v_score + 20; end if;
+      if abs(extract(epoch from (v_lost.date_lost - v_found.date_found))/86400) <= 3 then v_score := v_score + 10;
+      elsif abs(extract(epoch from (v_lost.date_lost - v_found.date_found))/86400) <= 7 then v_score := v_score + 5;
+      end if;
+      if v_score >= 50 then
+        insert into matches(lost_id, found_id, score, explanation)
+        values(v_lost.lost_id, v_found.found_id, v_score,
+          format('Name:%s; Category:%s; Colour:%s; Location:%s',
+            case when lower(v_lost.name)=lower(v_found.name) then 'Exact' else 'Suggestion' end,
+            case when lower(v_lost.category)=lower(v_found.category) then 'Match' else 'Mismatch' end,
+            case when lower(v_lost.colour)=lower(v_found.colour) then 'Match' else 'Mismatch' end,
+            case when lower(v_lost.location)=lower(v_found.location) then 'Match' else 'Mismatch' end))
+        on conflict(lost_id, found_id) do update set score=excluded.score, explanation=excluded.explanation;
+        v_created := v_created + 1;
+      end if;
+    end loop;
+  end if;
+  return v_created;
+end;
+$$;

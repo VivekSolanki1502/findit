@@ -59,4 +59,7 @@ typedef struct {
     time_t created_at;
 } CreditEvent;
 
+bool create_credit_event(CreditEvent *event, const char *profile_id, CreditAction action, const char *reference_id);
+int calculate_balance(const CreditEvent *events, size_t count, const char *profile_id);
+
 #endif /* STRUCTURES_H */

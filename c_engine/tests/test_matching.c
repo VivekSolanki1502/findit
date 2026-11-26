@@ -10,25 +10,54 @@ extern MatchResult match_items(const LostItem *lost, const FoundItem *found, con
 
 int main(void) {
     LostItem lost = {0};
-    strcpy(lost.name, "Calculator");
-    strcpy(lost.category, "Electronics");
-    strcpy(lost.colour, "Silver");
-    strcpy(lost.brand, "TI");
-    strcpy(lost.location, "Library");
-    strcpy(lost.description, "Left on a table");
-    lost.date = 1700000000;
-    strcpy(lost.report_id, "L001");
     FoundItem found = {0};
-    strcpy(found.name, "Calc");
-    strcpy(found.category, "Electronics");
-    strcpy(found.colour, "Silver");
-    strcpy(found.location, "Library");
-    strcpy(found.description, "Found near the entrance");
+    snprintf(lost.name, sizeof(lost.name), "Calculator");
+    snprintf(lost.category, sizeof(lost.category), "Electronics");
+    snprintf(lost.colour, sizeof(lost.colour), "Silver");
+    snprintf(lost.location, sizeof(lost.location), "Library");
+    lost.date = 1700000000;
+    snprintf(found.name, sizeof(found.name), "Calculator");
+    snprintf(found.category, sizeof(found.category), "electronics");
+    snprintf(found.colour, sizeof(found.colour), "silver");
+    snprintf(found.location, sizeof(found.location), "library");
     found.date = 1700000500;
-    strcpy(found.report_id, "F001");
-    MatchResult res = match_items(&lost, &found, NULL);
-    printf("Score: %d\n", res.score);
-    /* Expect at least name, category, colour, location points (30+20+20+20 = 90) */
-    assert(res.score >= 80);
+
+    MatchResult exact = match_items(&lost, &found, NULL);
+    assert(exact.score == 100);
+    assert(strstr(exact.explanation, "Name:Exact") != NULL);
+
+    snprintf(found.name, sizeof(found.name), "Calc");
+    MatchResult partial = match_items(&lost, &found, NULL);
+    assert(partial.score >= 70);
+    assert(strstr(partial.explanation, "Name:Partial") != NULL);
+
+    snprintf(found.name, sizeof(found.name), "Calculatar");
+    MatchResult spelling = match_items(&lost, &found, NULL);
+    assert(spelling.score >= 70);
+    assert(strstr(spelling.explanation, "Name:Spelling") != NULL);
+
+    snprintf(found.name, sizeof(found.name), "Umbrella");
+    snprintf(found.category, sizeof(found.category), "Personal");
+    snprintf(found.colour, sizeof(found.colour), "Red");
+    snprintf(found.location, sizeof(found.location), "Gym");
+    found.date = 1701000000;
+    MatchResult mismatch = match_items(&lost, &found, NULL);
+    assert(mismatch.score == 0);
+    assert(strstr(mismatch.explanation, "Name:Mismatch") != NULL);
+
+    MatchResult invalid = match_items(NULL, &found, NULL);
+    assert(invalid.score == 0);
+    assert(strcmp(invalid.explanation, "Invalid input") == 0);
+
+    CreditEvent event;
+    assert(create_credit_event(&event, "student-1", REWARD_FOUND_REPORT, "claim-1"));
+    assert(event.points == 5);
+    char long_id[256];
+    memset(long_id, 'x', sizeof(long_id));
+    long_id[255] = '\0';
+    assert(!create_credit_event(&event, long_id, REWARD_FOUND_REPORT, "claim-1"));
+    assert(calculate_balance(NULL, 0, "student-1") == 0);
+
+    printf("All matching and credit tests passed\n");
     return 0;
 }

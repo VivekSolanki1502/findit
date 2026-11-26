@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CalendarDays, FileText, Heart, MapPin, Search, Tag } from 'lucide-react';
 import { useSupabase } from '../hooks/useSupabase';
 import { saveDemoReport } from '../utils/demoStore';
+import PhotoUploader, { type SelectedPhoto } from '../components/PhotoUploader';
 
 export default function FoundForm() {
   const { supabase, user, isDemoMode } = useSupabase();
@@ -17,6 +18,7 @@ export default function FoundForm() {
   });
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [photos, setPhotos] = useState<SelectedPhoto[]>([]);
 
   const handleChange = (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     setForm({ ...form, [event.target.name]: event.target.value });
@@ -32,7 +34,13 @@ export default function FoundForm() {
     setSubmitting(true);
     if (isDemoMode) {
       try {
-        saveDemoReport({ ...form, kind: 'found', reportDate: form.date_found });
+        const photoUrls = await Promise.all(photos.map((photo) => new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(new Error('Could not preview this photo.'));
+          reader.readAsDataURL(photo.file);
+        })));
+        saveDemoReport({ ...form, kind: 'found', reportDate: form.date_found, photoUrls });
         navigate('/dashboard');
       } catch (saveError) {
         setError(saveError instanceof Error ? saveError.message : 'Could not save your demo report.');
@@ -41,7 +49,25 @@ export default function FoundForm() {
       }
       return;
     }
-    const { error: insertError } = await supabase.from('found_items').insert({
+    const photoUrls: string[] = [];
+    for (let index = 0; index < photos.length; index += 1) {
+      const photo = photos[index];
+      const extension = photo.file.name.split('.').pop()?.toLowerCase() || 'jpg';
+      const path = `${user.id}/found/${crypto.randomUUID()}.${extension}`;
+      setPhotos((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, progress: 15 } : item));
+      const { data, error: uploadError } = await supabase.storage
+        .from('item-photos')
+        .upload(path, photo.file, { cacheControl: '3600', upsert: false, contentType: photo.file.type });
+      if (uploadError) {
+        setSubmitting(false);
+        setError(uploadError.message);
+        return;
+      }
+      setPhotos((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, progress: 100 } : item));
+      const { data: publicUrl } = supabase.storage.from('item-photos').getPublicUrl(data.path);
+      photoUrls.push(publicUrl.publicUrl);
+    }
+    const { data: report, error: insertError } = await supabase.from('found_items').insert({
       profile_id: user.id,
       name: form.name,
       category: form.category,
@@ -49,10 +75,15 @@ export default function FoundForm() {
       location: form.location,
       description: form.description,
       date_found: form.date_found,
-    });
+      photo_url: photoUrls[0] ?? null,
+      photo_urls: photoUrls,
+    }).select('found_id').single();
     setSubmitting(false);
     if (insertError) setError(insertError.message);
-    else navigate('/dashboard');
+    else {
+      await supabase.rpc('generate_matches', { p_lost_id: null, p_found_id: report.found_id });
+      navigate('/dashboard');
+    }
   };
 
   return (
@@ -78,6 +109,9 @@ export default function FoundForm() {
             <label className="report-field" htmlFor="found-location"><span><MapPin size={14} /> Where did you find it? <b>*</b></span><input id="found-location" name="location" required maxLength={120} placeholder="e.g. Library, second floor" value={form.location} onChange={handleChange} /></label>
             <label className="report-field" htmlFor="found-date"><span><CalendarDays size={14} /> Date found <b>*</b></span><input id="found-date" name="date_found" type="date" required value={form.date_found} onChange={handleChange} /></label>
             <label className="report-field report-field-wide" htmlFor="found-description"><span>Describe it without giving it all away <b>*</b></span><textarea id="found-description" name="description" required maxLength={500} rows={4} placeholder="A general description helps the owner recognize it. Keep one unique detail private for verification." value={form.description} onChange={handleChange} /><small>{form.description.length}/500</small></label>
+          </div>
+          <div className="report-photo-section">
+            <PhotoUploader photos={photos} onChange={setPhotos} disabled={submitting} demoMode={isDemoMode} />
           </div>
           <div className="report-form-footer"><p><span>◎</span> We’ll help the right person find their way to you.</p><button className="button button-dark report-submit" type="submit" disabled={submitting}>{submitting ? 'Sending report…' : 'Post found item'} <ArrowRight size={16} /></button></div>
         </form>

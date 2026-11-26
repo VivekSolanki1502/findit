@@ -10,6 +10,7 @@ export interface DemoReport {
   description: string;
   reportDate: string;
   createdAt: string;
+  photoUrls?: string[];
 }
 
 const reportsKey = 'findit.demo.reports';
@@ -26,7 +27,8 @@ function isDemoReport(value: unknown): value is DemoReport {
     && typeof report.location === 'string'
     && typeof report.description === 'string'
     && typeof report.reportDate === 'string'
-    && typeof report.createdAt === 'string';
+    && typeof report.createdAt === 'string'
+    && (report.photoUrls === undefined || (Array.isArray(report.photoUrls) && report.photoUrls.every((url) => typeof url === 'string')));
 }
 
 export function getDemoReports(): DemoReport[] {

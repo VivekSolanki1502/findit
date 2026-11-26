@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { ArrowLeft, ArrowRight, CalendarDays, FileText, MapPin, Search, Tag } from 'lucide-react';
 import { useSupabase } from '../hooks/useSupabase';
 import { saveDemoReport } from '../utils/demoStore';
+import PhotoUploader, { type SelectedPhoto } from '../components/PhotoUploader';
 
 export default function LostForm() {
   const { supabase, user, isDemoMode } = useSupabase();
@@ -18,6 +19,7 @@ export default function LostForm() {
   });
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [photos, setPhotos] = useState<SelectedPhoto[]>([]);
 
   const handleChange = (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
     setForm({ ...form, [event.target.name]: event.target.value });
@@ -33,7 +35,13 @@ export default function LostForm() {
     setSubmitting(true);
     if (isDemoMode) {
       try {
-        saveDemoReport({ ...form, kind: 'lost', reportDate: form.date_lost });
+        const photoUrls = await Promise.all(photos.map((photo) => new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result));
+          reader.onerror = () => reject(new Error('Could not preview this photo.'));
+          reader.readAsDataURL(photo.file);
+        })));
+        saveDemoReport({ ...form, kind: 'lost', reportDate: form.date_lost, photoUrls });
         navigate('/dashboard');
       } catch (saveError) {
         setError(saveError instanceof Error ? saveError.message : 'Could not save your demo report.');
@@ -42,7 +50,25 @@ export default function LostForm() {
       }
       return;
     }
-    const { error: insertError } = await supabase.from('lost_items').insert({
+    const photoUrls: string[] = [];
+    for (let index = 0; index < photos.length; index += 1) {
+      const photo = photos[index];
+      const extension = photo.file.name.split('.').pop()?.toLowerCase() || 'jpg';
+      const path = `${user.id}/lost/${crypto.randomUUID()}.${extension}`;
+      setPhotos((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, progress: 15 } : item));
+      const { data, error: uploadError } = await supabase.storage
+        .from('item-photos')
+        .upload(path, photo.file, { cacheControl: '3600', upsert: false, contentType: photo.file.type });
+      if (uploadError) {
+        setSubmitting(false);
+        setError(uploadError.message);
+        return;
+      }
+      setPhotos((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, progress: 100 } : item));
+      const { data: publicUrl } = supabase.storage.from('item-photos').getPublicUrl(data.path);
+      photoUrls.push(publicUrl.publicUrl);
+    }
+    const { data: report, error: insertError } = await supabase.from('lost_items').insert({
       profile_id: user.id,
       name: form.name,
       category: form.category,
@@ -51,10 +77,15 @@ export default function LostForm() {
       location: form.location,
       description: form.description,
       date_lost: form.date_lost,
-    });
+      photo_url: photoUrls[0] ?? null,
+      photo_urls: photoUrls,
+    }).select('lost_id').single();
     setSubmitting(false);
     if (insertError) setError(insertError.message);
-    else navigate('/dashboard');
+    else {
+      await supabase.rpc('generate_matches', { p_lost_id: report.lost_id, p_found_id: null });
+      navigate('/dashboard');
+    }
   };
 
   return (
@@ -81,6 +112,9 @@ export default function LostForm() {
             <label className="report-field" htmlFor="lost-location"><span><MapPin size={14} /> Where did you last see it? <b>*</b></span><input id="lost-location" name="location" required maxLength={120} placeholder="e.g. Library, second floor" value={form.location} onChange={handleChange} /></label>
             <label className="report-field" htmlFor="lost-date"><span><CalendarDays size={14} /> Date lost <b>*</b></span><input id="lost-date" name="date_lost" type="date" required value={form.date_lost} onChange={handleChange} /></label>
             <label className="report-field report-field-wide" htmlFor="lost-description"><span>Anything else that could help? <b>*</b></span><textarea id="lost-description" name="description" required maxLength={500} rows={4} placeholder="A sticker, a scratch, something inside? Keep a unique detail back for ownership verification." value={form.description} onChange={handleChange} /><small>{form.description.length}/500</small></label>
+          </div>
+          <div className="report-photo-section">
+            <PhotoUploader photos={photos} onChange={setPhotos} disabled={submitting} demoMode={isDemoMode} />
           </div>
           <div className="report-form-footer"><p><span>◎</span> Your details help the community identify your item.</p><button className="button button-dark report-submit" type="submit" disabled={submitting}>{submitting ? 'Sending report…' : 'Post lost item'} <ArrowRight size={16} /></button></div>
         </form>

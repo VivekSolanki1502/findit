@@ -17,10 +17,14 @@ static int points_for_action(CreditAction action) {
 
 bool create_credit_event(CreditEvent *event, const char *profile_id, CreditAction action, const char *reference_id) {
     if (!event || !profile_id || !reference_id) return false;
-    strcpy(event->profile_id, profile_id);
+    if (profile_id[0] == '\0' || reference_id[0] == '\0') return false;
+    if (strlen(profile_id) >= sizeof(event->profile_id)) return false;
+    if (strlen(reference_id) >= sizeof(event->reference_id)) return false;
+    memset(event, 0, sizeof(*event));
+    snprintf(event->profile_id, sizeof(event->profile_id), "%s", profile_id);
     event->action = action;
     event->points = points_for_action(action);
-    strcpy(event->reference_id, reference_id);
+    snprintf(event->reference_id, sizeof(event->reference_id), "%s", reference_id);
     event->approved = false; /* requires admin */
     event->created_at = time(NULL);
     return true;
@@ -28,6 +32,7 @@ bool create_credit_event(CreditEvent *event, const char *profile_id, CreditActio
 
 /* Simple ledger calculation – sum of approved events */
 int calculate_balance(const CreditEvent *events, size_t count, const char *profile_id) {
+    if (!events || !profile_id) return 0;
     int total = 0;
     for (size_t i = 0; i < count; ++i) {
         if (strcmp(events[i].profile_id, profile_id) == 0 && events[i].approved) {
