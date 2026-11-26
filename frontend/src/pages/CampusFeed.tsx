@@ -111,13 +111,14 @@ export default function CampusFeed() {
                 <div className={`campus-card-photo ${item.photos?.[0] ? '' : 'has-no-photo'}`}>
                   {item.photos?.[0] ? <img src={item.photos[0]} alt={item.name} /> : <PackageSearch size={30} />}
                   <span className={`campus-kind ${item.kind}`}>{item.kind === 'lost' ? 'Lost' : 'Found'}</span>
+                  {item.photos && item.photos.length > 1 && <span className="campus-photo-count">{item.photos.length} photos</span>}
                 </div>
                 <div className="campus-card-body">
                   <div className="campus-card-status"><span>{item.status || 'open'}</span><time>{new Date(item.reportDate).toLocaleDateString()}</time></div>
                   <h2>{item.name}</h2>
                   <p>{item.category} · {item.colour}</p>
                   <span className="campus-card-location"><MapPin size={13} /> {item.location}</span>
-                  <Link className="campus-card-link" to={item.kind === 'lost' ? `/match/${item.id}` : `/match/${item.id}`}>View details</Link>
+                  <Link className="campus-card-link" to={`/items/${item.kind}/${item.id}`}>View details</Link>
                 </div>
               </article>
             ))}

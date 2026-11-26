@@ -1,5 +1,5 @@
-import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
-import { ImagePlus, RefreshCw, Trash2, UploadCloud } from 'lucide-react';
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { RefreshCw, Trash2, UploadCloud } from 'lucide-react';
 
 export interface SelectedPhoto {
   file: File;
@@ -22,6 +22,12 @@ export default function PhotoUploader({ photos, onChange, disabled, demoMode }: 
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const photosRef = useRef<SelectedPhoto[]>(photos);
+  photosRef.current = photos;
+
+  useEffect(() => () => {
+    photosRef.current.forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
+  }, []);
 
   const addFiles = (files: FileList | File[]) => {
     setError(null);
@@ -36,6 +42,10 @@ export default function PhotoUploader({ photos, onChange, disabled, demoMode }: 
         setError('Each photo must be 8 MB or smaller.');
         continue;
       }
+      if (demoMode && file.size > 2 * 1024 * 1024) {
+        setError('Demo mode keeps local photos under 2 MB to avoid filling browser storage.');
+        continue;
+      }
       if (photos.length + accepted.length >= MAX_PHOTOS) {
         setError(`You can add up to ${MAX_PHOTOS} photos.`);
         break;
@@ -48,6 +58,10 @@ export default function PhotoUploader({ photos, onChange, disabled, demoMode }: 
   const replacePhoto = (index: number, file: File) => {
     if (!allowedTypes.includes(file.type) || file.size > MAX_SIZE) {
       setError(!allowedTypes.includes(file.type) ? 'Use JPG, PNG, or WebP images.' : 'Each photo must be 8 MB or smaller.');
+      return;
+    }
+    if (demoMode && file.size > 2 * 1024 * 1024) {
+      setError('Demo mode keeps local photos under 2 MB to avoid filling browser storage.');
       return;
     }
     URL.revokeObjectURL(photos[index].previewUrl);

@@ -2,6 +2,7 @@
  * credits.c – credit calculation and validation
  */
 #include "structures.h"
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 

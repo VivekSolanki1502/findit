@@ -10,9 +10,18 @@ export default function MatchView() {
   const [claim, setClaim] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (!matchId || !user || isDemoMode) return;
+    if (isDemoMode) {
+      setLoading(false);
+      return;
+    }
+    if (!matchId || !user) {
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     let active = true;
     const load = async () => {
       const { data, error: matchError } = await supabase
@@ -29,6 +38,7 @@ export default function MatchView() {
         .eq('match_id', matchId)
         .maybeSingle();
       if (active) setClaim(claims);
+      if (active) setLoading(false);
     };
     void load();
     return () => { active = false; };
@@ -61,7 +71,7 @@ export default function MatchView() {
         <h1>Review the details</h1>
         {isDemoMode && <div className="demo-notice"><strong>Demo preview</strong><span>Match records and claims are not shared or processed in local demo mode.</span></div>}
         {error && <p className="notice-error" role="alert">{error}</p>}
-        {match ? (
+        {loading ? <p className="app-loading">Loading match details…</p> : match ? (
           <div className="match-detail-card">
             <div className="match-score"><strong>{match.score}%</strong><span>possible match</span></div>
             <div><h2>{match.lost_items?.name ?? 'Lost item'} ↔ {match.found_items?.name ?? 'Found item'}</h2><p>{match.explanation}</p></div>

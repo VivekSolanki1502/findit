@@ -51,6 +51,7 @@ export default function LostForm() {
       return;
     }
     const photoUrls: string[] = [];
+    const uploadedPaths: string[] = [];
     for (let index = 0; index < photos.length; index += 1) {
       const photo = photos[index];
       const extension = photo.file.name.split('.').pop()?.toLowerCase() || 'jpg';
@@ -60,10 +61,12 @@ export default function LostForm() {
         .from('item-photos')
         .upload(path, photo.file, { cacheControl: '3600', upsert: false, contentType: photo.file.type });
       if (uploadError) {
+        await supabase.storage.from('item-photos').remove(uploadedPaths);
         setSubmitting(false);
         setError(uploadError.message);
         return;
       }
+      uploadedPaths.push(data.path);
       setPhotos((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, progress: 100 } : item));
       const { data: publicUrl } = supabase.storage.from('item-photos').getPublicUrl(data.path);
       photoUrls.push(publicUrl.publicUrl);
@@ -81,7 +84,10 @@ export default function LostForm() {
       photo_urls: photoUrls,
     }).select('lost_id').single();
     setSubmitting(false);
-    if (insertError) setError(insertError.message);
+    if (insertError) {
+      await supabase.storage.from('item-photos').remove(uploadedPaths);
+      setError(insertError.message);
+    }
     else {
       await supabase.rpc('generate_matches', { p_lost_id: report.lost_id, p_found_id: null });
       navigate('/dashboard');

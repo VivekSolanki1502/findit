@@ -39,6 +39,7 @@ begin
   return new;
 end;
 $$;
+
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
@@ -112,7 +113,10 @@ create table if not exists item_returns (
 );
 
 -- Credit transactions (ledger)
-create type credit_type as enum ('reward','penalty','adjustment');
+DO $$ BEGIN
+  CREATE TYPE credit_type AS ENUM ('reward','penalty','adjustment');
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
 create table if not exists credit_transactions (
     tx_id uuid primary key default uuid_generate_v4(),
     profile_id uuid references profiles(profile_id) on delete cascade,
@@ -180,20 +184,29 @@ alter table found_items alter column profile_id set default auth.uid();
 alter table lost_items add column if not exists photo_urls text[] not null default '{}';
 alter table found_items add column if not exists photo_urls text[] not null default '{}';
 
-do $$ begin
-  alter table matches add constraint matches_unique_pair unique (lost_id, found_id);
-exception when duplicate_object then null;
-end $$;
-
-do $$ begin
-  alter table item_claims add constraint item_claims_match_unique unique (match_id);
-exception when duplicate_object then null;
-end $$;
-
-do $$ begin
-  alter table credit_transactions add constraint credit_transactions_unique_reference
-    unique (profile_id, reference_id, type);
-exception when duplicate_object then null;
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'matches_unique_pair' and conrelid = 'public.matches'::regclass
+  ) then
+    alter table matches add constraint matches_unique_pair unique (lost_id, found_id);
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'item_claims_match_unique' and conrelid = 'public.item_claims'::regclass
+  ) then
+    alter table item_claims add constraint item_claims_match_unique unique (match_id);
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'credit_transactions_unique_reference' and conrelid = 'public.credit_transactions'::regclass
+  ) then
+    alter table credit_transactions add constraint credit_transactions_unique_reference
+      unique (profile_id, reference_id, type);
+  end if;
+  if not exists (
+    select 1 from pg_constraint where conname = 'item_returns_claim_unique' and conrelid = 'public.item_returns'::regclass
+  ) then
+    alter table item_returns add constraint item_returns_claim_unique unique (claim_id);
+  end if;
 end $$;
 
 create or replace function public.is_admin()
@@ -223,6 +236,37 @@ drop policy if exists profiles_own_insert on profiles;
 create policy profiles_own_insert on profiles for insert with check (profile_id = auth.uid());
 drop policy if exists profiles_own_update on profiles;
 create policy profiles_own_update on profiles for update using (profile_id = auth.uid()) with check (profile_id = auth.uid());
+
+revoke update on table public.profiles from authenticated;
+grant update (display_name) on table public.profiles to authenticated;
+revoke insert, update, delete on public.credit_transactions from authenticated, anon;
+revoke insert, update, delete on public.user_badges from authenticated, anon;
+revoke insert, update, delete on public.matches from authenticated, anon;
+revoke insert, update, delete on public.audit_logs from authenticated, anon;
+
+create or replace function public.protect_profile_sensitive_columns()
+returns trigger
+language plpgsql
+security definer set search_path = public
+as $$
+begin
+  if not public.is_admin()
+     and (
+       new.role is distinct from old.role
+       or new.credits is distinct from old.credits
+       or new.user_id is distinct from old.user_id
+       or new.profile_id is distinct from old.profile_id
+       or new.created_at is distinct from old.created_at
+     ) then
+    raise exception 'Sensitive profile fields cannot be changed by a student';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists protect_profile_sensitive_columns on public.profiles;
+create trigger protect_profile_sensitive_columns
+before update on public.profiles
+for each row execute function public.protect_profile_sensitive_columns();
 
 drop policy if exists lost_select on lost_items;
 create policy lost_select on lost_items for select using (auth.role() = 'authenticated');
@@ -305,6 +349,7 @@ declare
   v_found found_items%rowtype;
   v_points integer;
   v_return_id uuid;
+  v_tx_id uuid;
 begin
   if not public.is_admin() then
     raise exception 'admin permission required';
@@ -325,15 +370,25 @@ begin
 
   insert into item_returns(claim_id, admin_profile_id, notes)
   values (p_claim_id, auth.uid(), 'Ownership approved after admin verification')
+  on conflict (claim_id) do nothing
   returning return_id into v_return_id;
 
   select points into v_points from reward_rules where action = 'REWARD_HELP_VERIFY';
   v_points := coalesce(v_points, 10);
   insert into credit_transactions(profile_id, amount, type, reference_id, status)
   values (v_claim.claimer_profile_id, v_points, 'reward', p_claim_id::text, 'approved')
-  on conflict(profile_id, reference_id, type) do update set status = 'approved';
+  on conflict(profile_id, reference_id, type) do nothing
+  returning tx_id into v_tx_id;
 
-  update profiles set credits = credits + v_points where profile_id = v_claim.claimer_profile_id;
+  update profiles
+    set credits = (
+      select coalesce(sum(amount), 0)
+      from credit_transactions
+      where profile_id = v_claim.claimer_profile_id
+        and status = 'approved'
+        and type = 'reward'
+    )
+    where profile_id = v_claim.claimer_profile_id;
   update lost_items set status = 'returned' where lost_id = v_lost.lost_id;
   update found_items set status = 'returned' where found_id = v_found.found_id;
 
@@ -395,15 +450,31 @@ declare
   v_explanation text;
   v_created integer := 0;
 begin
+  if p_lost_id is null and p_found_id is null then
+    raise exception 'Provide exactly one report ID';
+  end if;
+  if p_lost_id is not null and p_found_id is not null then
+    raise exception 'Provide exactly one report ID';
+  end if;
+  if auth.uid() is null then
+    raise exception 'Authentication required';
+  end if;
+
   if p_lost_id is not null then
     select * into v_lost from lost_items where lost_id = p_lost_id;
-  end if;
-  for v_found in
-    select * from found_items
-    where (p_found_id is null or found_id = p_found_id)
-      and (p_lost_id is null or lost_id is not null)
-  loop
-    if p_lost_id is not null then
+    if not found then raise exception 'Lost report not found'; end if;
+    if v_lost.profile_id <> auth.uid() and not public.is_admin() then
+      raise exception 'Not authorized to match this lost report';
+    end if;
+    if v_lost.status is distinct from 'open' then
+      raise exception 'Closed or returned lost reports cannot be matched';
+    end if;
+
+    for v_found in
+      select * from found_items
+      where status = 'open'
+      and lower(name) <> ''
+    loop
       v_score := 0;
       if lower(v_lost.name) = lower(v_found.name) then v_score := v_score + 30;
       elsif lower(v_lost.name) like '%' || lower(v_found.name) || '%' or lower(v_found.name) like '%' || lower(v_lost.name) || '%' then v_score := v_score + 21;
@@ -424,16 +495,34 @@ begin
         values(v_lost.lost_id, v_found.found_id, v_score, v_explanation)
         on conflict(lost_id, found_id) do update set score=excluded.score, explanation=excluded.explanation;
         v_created := v_created + 1;
-        insert into notifications(profile_id, type, payload)
-        values(v_lost.profile_id, 'possible_match',
-          jsonb_build_object('lost_id',v_lost.lost_id,'found_id',v_found.found_id,'score',v_score))
-        on conflict do nothing;
+        if not exists (
+          select 1 from notifications
+          where profile_id = v_lost.profile_id
+            and type = 'possible_match'
+            and payload->>'lost_id' = v_lost.lost_id::text
+            and payload->>'found_id' = v_found.found_id::text
+        ) then
+          insert into notifications(profile_id, type, payload)
+          values(v_lost.profile_id, 'possible_match',
+            jsonb_build_object('lost_id',v_lost.lost_id,'found_id',v_found.found_id,'score',v_score));
+        end if;
       end if;
-    end if;
-  end loop;
-  if p_lost_id is null and p_found_id is not null then
+    end loop;
+  elsif p_found_id is not null then
     select * into v_found from found_items where found_id = p_found_id;
-    for v_lost in select * from lost_items loop
+    if not found then raise exception 'Found report not found'; end if;
+    if v_found.profile_id <> auth.uid() and not public.is_admin() then
+      raise exception 'Not authorized to match this found report';
+    end if;
+    if v_found.status is distinct from 'open' then
+      raise exception 'Closed or returned found reports cannot be matched';
+    end if;
+
+    for v_lost in
+      select * from lost_items
+      where status = 'open'
+      and lower(name) <> ''
+    loop
       v_score := 0;
       if lower(v_lost.name) = lower(v_found.name) then v_score := v_score + 30;
       elsif lower(v_lost.name) like '%' || lower(v_found.name) || '%' or lower(v_found.name) like '%' || lower(v_lost.name) || '%' then v_score := v_score + 21;
@@ -445,18 +534,36 @@ begin
       elsif abs(extract(epoch from (v_lost.date_lost - v_found.date_found))/86400) <= 7 then v_score := v_score + 5;
       end if;
       if v_score >= 50 then
+        v_explanation := format('Name:%s; Category:%s; Colour:%s; Location:%s',
+          case when lower(v_lost.name)=lower(v_found.name) then 'Exact' else 'Suggestion' end,
+          case when lower(v_lost.category)=lower(v_found.category) then 'Match' else 'Mismatch' end,
+          case when lower(v_lost.colour)=lower(v_found.colour) then 'Match' else 'Mismatch' end,
+          case when lower(v_lost.location)=lower(v_found.location) then 'Match' else 'Mismatch' end);
         insert into matches(lost_id, found_id, score, explanation)
-        values(v_lost.lost_id, v_found.found_id, v_score,
-          format('Name:%s; Category:%s; Colour:%s; Location:%s',
-            case when lower(v_lost.name)=lower(v_found.name) then 'Exact' else 'Suggestion' end,
-            case when lower(v_lost.category)=lower(v_found.category) then 'Match' else 'Mismatch' end,
-            case when lower(v_lost.colour)=lower(v_found.colour) then 'Match' else 'Mismatch' end,
-            case when lower(v_lost.location)=lower(v_found.location) then 'Match' else 'Mismatch' end))
+        values(v_lost.lost_id, v_found.found_id, v_score, v_explanation)
         on conflict(lost_id, found_id) do update set score=excluded.score, explanation=excluded.explanation;
         v_created := v_created + 1;
+        if not exists (
+          select 1 from notifications
+          where profile_id = v_lost.profile_id
+            and type = 'possible_match'
+            and payload->>'lost_id' = v_lost.lost_id::text
+            and payload->>'found_id' = v_found.found_id::text
+        ) then
+          insert into notifications(profile_id, type, payload)
+          values(v_lost.profile_id, 'possible_match',
+            jsonb_build_object('lost_id',v_lost.lost_id,'found_id',v_found.found_id,'score',v_score));
+        end if;
       end if;
     end loop;
   end if;
   return v_created;
 end;
 $$;
+
+revoke execute on function public.generate_matches(uuid, uuid) from public, anon;
+grant execute on function public.generate_matches(uuid, uuid) to authenticated;
+revoke execute on function public.approve_claim(uuid) from public, anon;
+grant execute on function public.approve_claim(uuid) to authenticated;
+revoke execute on function public.reject_claim(uuid, text) from public, anon;
+grant execute on function public.reject_claim(uuid, text) to authenticated;

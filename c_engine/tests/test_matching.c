@@ -49,6 +49,13 @@ int main(void) {
     assert(invalid.score == 0);
     assert(strcmp(invalid.explanation, "Invalid input") == 0);
 
+    LostItem invalid_date_lost = lost;
+    FoundItem invalid_date_found = found;
+    invalid_date_lost.date = 0;
+    invalid_date_found.date = 0;
+    MatchResult invalid_dates = match_items(&invalid_date_lost, &invalid_date_found, NULL);
+    assert(strstr(invalid_dates.explanation, "Date:Mismatch") != NULL);
+
     CreditEvent event;
     assert(create_credit_event(&event, "student-1", REWARD_FOUND_REPORT, "claim-1"));
     assert(event.points == 5);

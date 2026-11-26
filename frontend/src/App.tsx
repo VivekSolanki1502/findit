@@ -9,6 +9,8 @@ import FoundForm from './pages/FoundForm';
 import MatchView from './pages/MatchView';
 import { SupabaseProvider } from './hooks/useSupabase';
 import CampusFeed from './pages/CampusFeed';
+import ItemDetail from './pages/ItemDetail';
+import Leaderboard from './pages/Leaderboard';
 
 function App() {
   return (
@@ -22,6 +24,8 @@ function App() {
           <Route path="/report/lost" element={<LostForm />} />
           <Route path="/report/found" element={<FoundForm />} />
           <Route path="/match/:matchId" element={<MatchView />} />
+          <Route path="/items/:kind/:itemId" element={<ItemDetail />} />
+          <Route path="/leaderboard" element={<Leaderboard />} />
           <Route path="/feed" element={<CampusFeed />} />
           {/* catch‑all redirect */}
           <Route path="*" element={<Navigate to="/" replace />} />

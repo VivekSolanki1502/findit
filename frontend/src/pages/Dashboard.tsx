@@ -67,7 +67,7 @@ export default function Dashboard() {
     <main className="dashboard-page">
       <header className="dashboard-header">
         <Link to="/" className="brand"><span className="brand-mark"><Search size={19} strokeWidth={2.8} /></span><span>findit<span className="brand-period">.</span></span></Link>
-        <nav className="dashboard-nav"><Link className="dashboard-nav-active" to="/dashboard">Overview</Link><Link to="/feed">Browse campus</Link><Link to="/report/lost">Report an item</Link><a href="#your-impact">Your impact</a></nav>
+        <nav className="dashboard-nav"><Link className="dashboard-nav-active" to="/dashboard">Overview</Link><Link to="/feed">Browse campus</Link><Link to="/leaderboard">Leaderboard</Link><Link to="/report/lost">Report an item</Link><a href="#your-impact">Your impact</a></nav>
         <div className="dashboard-user"><span className="user-avatar">{firstName.charAt(0).toUpperCase()}</span><span className="user-name">{firstName}{isDemoMode && <small className="demo-user-label">DEMO</small>}</span><button className="icon-button" aria-label="Sign out" onClick={handleSignOut}><LogOut size={17} /></button></div>
       </header>
 
@@ -83,6 +83,10 @@ export default function Dashboard() {
           <Link to="/report/lost" className="action-card action-lost"><span className="action-icon"><Search size={20} /></span><span className="action-copy"><small>LOOKING FOR SOMETHING?</small><strong>Report a lost item</strong><span>Let the community help you find it.</span></span><span className="action-arrow"><ArrowUpRight size={18} /></span></Link>
           <Link to="/report/found" className="action-card action-found"><span className="action-icon"><Heart size={20} /></span><span className="action-copy"><small>FOUND SOMETHING?</small><strong>Help it find its way home</strong><span>Be someone’s favorite person today.</span></span><span className="action-arrow"><ArrowUpRight size={18} /></span></Link>
         </section>
+        <nav className="dashboard-mobile-nav" aria-label="Mobile navigation">
+          <Link to="/feed">Browse campus</Link>
+          <Link to="/leaderboard">Leaderboard</Link>
+        </nav>
 
         <section className="dashboard-lower" id="your-impact">
           <div className="activity-panel">

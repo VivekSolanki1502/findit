@@ -234,6 +234,7 @@ button { cursor: pointer; }
 .campus-card-photo.has-no-photo { color: #7c9487; background: linear-gradient(145deg, #edf2e8, #f5eadf); }
 .campus-kind { position: absolute; left: 10px; top: 10px; padding: 5px 8px; border-radius: 99px; color: #fff; background: #69668f; font-size: 8px; font-weight: 700; letter-spacing: .5px; }
 .campus-kind.found { background: #b66f51; }
+.campus-photo-count { position:absolute; right:10px; bottom:10px; padding:5px 7px; border-radius:99px; color:#fff; background:rgba(36,35,31,.72); font-size:8px; }
 .campus-card-body { padding: 14px 15px 15px; }
 .campus-card-status { display: flex; justify-content: space-between; color: #99978f; font-size: 8px; text-transform: capitalize; }
 .campus-card-status span { color: #438577; }
@@ -263,8 +264,41 @@ button { cursor: pointer; }
 .notice-error, .demo-dashboard-note { padding: 10px 12px; color: #7d4238; border: 1px solid #edcfc6; border-radius: 6px; background: #fff3ef; font-size: 10px; }
 .demo-dashboard-note { color: #607068; border-color: #dce7df; background: #f1f6f2; }
 
+.item-gallery { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 18px 0; }
+.item-gallery button { aspect-ratio: 4 / 3; overflow: hidden; padding: 0; border: 1px solid #e5e3dc; border-radius: 8px; background: #efeee8; cursor: zoom-in; }
+.item-gallery img { width: 100%; height: 100%; object-fit: cover; }
+.item-no-photo { min-height: 150px; display: grid; place-items: center; gap: 6px; margin: 18px 0; color: #7c9487; border-radius: 8px; background: #edf1e9; }
+.item-no-photo span { font-size: 9px; }
+.item-detail-card { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; padding: 16px; border: 1px solid #e7e5dc; border-radius: 8px; background: #fffefa; }
+.item-detail-card p { display: flex; flex-direction: column; gap: 6px; margin: 0; color: #77766e; font-size: 10px; }
+.item-detail-card p strong { color: #77766e; font-size: 8px; text-transform: uppercase; letter-spacing: .7px; }
+.item-detail-card p span { display: flex; align-items: center; gap: 4px; }
+.item-detail-card .item-description { grid-column: 1 / -1; line-height: 1.7; }
+.possible-heading { margin: 24px 0 10px; font-family: var(--display); font-size: 16px; }
+.possible-matches { display: grid; gap: 7px; }
+.possible-match { display: grid; grid-template-columns: 60px 1fr; align-items: center; gap: 10px; padding: 12px; border: 1px solid #e7e5dc; border-radius: 7px; background: #fffefa; }
+.possible-match strong { color: #167c70; font-size: 16px; }
+.possible-match span { color: #77766e; font-size: 9px; }
+.campus-empty-inline { padding: 14px; color: #77766e; border: 1px dashed #dedcd3; border-radius: 7px; font-size: 10px; }
+.photo-lightbox { position: fixed; z-index: 100; inset: 0; display: grid; place-items: center; padding: 40px; background: rgba(28,31,27,.88); }
+.photo-lightbox img { max-width: 92vw; max-height: 88vh; border-radius: 8px; object-fit: contain; }
+.photo-lightbox button { position: absolute; right: 20px; top: 20px; width: 40px; height: 40px; display: grid; place-items: center; color: white; border: 1px solid rgba(255,255,255,.35); border-radius: 50%; background: rgba(0,0,0,.25); }
+.leaderboard-title { margin: 12px 0 22px; font-family: var(--display); font-size: 38px; }
+.leaderboard-list { display: grid; gap: 8px; }
+.leaderboard-list article { min-height: 62px; display: grid; grid-template-columns: 36px 30px 1fr auto; align-items: center; gap: 8px; padding: 10px 14px; border: 1px solid #e7e5dc; border-radius: 8px; background: #fffefa; }
+.leaderboard-rank { color: #99978f; font-size: 11px; }
+.leaderboard-list strong { font-size: 11px; }
+.leaderboard-list b { color: #167c70; font-size: 10px; }
+.dashboard-mobile-nav { display: none; }
+
 @media (max-width: 760px) {
   .photo-previews { grid-template-columns: repeat(3, 1fr); }
+  .item-gallery { grid-template-columns: repeat(2, 1fr); }
+  .item-detail-card { grid-template-columns: 1fr; }
+  .item-detail-card .item-description { grid-column: auto; }
+  .leaderboard-list article { grid-template-columns: 28px 24px 1fr auto; }
+  .dashboard-mobile-nav { display: flex; gap: 8px; margin: 10px 0 0; }
+  .dashboard-mobile-nav a { flex: 1; min-height: 40px; display: grid; place-items: center; border: 1px solid #e1dfd6; border-radius: 7px; background: #fffefa; color: #286d60; font-size: 9px; font-weight: 700; }
   .campus-header { height: 62px; padding: 0 16px; }
   .campus-content { width: calc(100% - 32px); padding-top: 30px; }
   .campus-heading h1 { font-size: 32px; }
